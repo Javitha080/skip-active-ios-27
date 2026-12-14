@@ -123,6 +123,23 @@ other two negatives from this pass:
 Details and exact addresses: [`docs/13-ios27-corpus-triage.md`](docs/13-ios27-corpus-triage.md)
 §13.6-13.8 and [`RESEARCH.md`](RESEARCH.md) (2026-12-14 addendum).
 
+## Update - 2026-12-14: `Options[FactoryActivation]` opens a create-info path
+
+The dispatcher's top-level `Options` dictionary is read at one site and consumed for one
+key. `Options[FactoryActivation] = true` switches `CreateActivationInfoRequest` and
+`CreateTunnel1ActivationInfoRequest` from the session route (`Failed to establish
+session.`) to `createActivationInfoWithCompletionBlock:`. The reply is a complete factory
+activation-info `Value` with `ActivationInfoComplete = true`: the activation-info XML, a
+three-certificate FairPlay chain and a 128-byte FairPlay signature, with no tunnel, DRM
+handshake, network or pairing. `tools/factory_activation_probe.py` measures the branch.
+
+The signature is a genuine device attestation (RSA-1024 PKCS#1 v1.5 / SHA-1 over the exact
+XML, device FairPlay leaf -> Apple FairPlay CA -> Apple Root CA). Submitting the blob as an
+activation record reaches the factory-certificate verifier and stops at `Failed to verify
+account token signature.`; the verifier does not use the supplied FairPlay leaf as the
+token key. State stays `Unactivated`, `BrickState=true`. The returned blob carries device
+identifiers and is not shipped.
+
 ## The tool
 
 `tools/skip27.py` is a read-only auditor for this state. It never writes, never
@@ -172,6 +189,7 @@ return `{'Error': True, 'Version': 2}`.
 
 ```
 tools/skip27.py            pre-activation service auditor (read-only)
+tools/factory_activation_probe.py  Options[FactoryActivation] branch, reply shapes only
 docs/13-...                live corpus gate, 2026-12-14
 docs/00-12                 layer-by-layer research record
 RESEARCH.md                the long-form operator report

@@ -590,10 +590,35 @@ pre-trust runs: same 7 recognized `mobileactivationd` commands (only `NSError` p
 values differ) and the same ten-case Options matrix result (nine signature failures, one
 missing-token-XML).
 
+### FactoryActivation returns a device-signed blob without a session
+
+The dispatcher reads top-level `Options` at `0x1002e5944` but consumes only one key:
+`Options[FactoryActivation]` (`0x1002e598c`, `boolValue` at `0x1002e59e4`). In the
+`CreateActivationInfoRequest` / `CreateTunnel1ActivationInfoRequest` branches the bool
+selects `createActivationInfoWithCompletionBlock:` (`0x1002e5b94`) instead of the
+`Value`/`MissingActivationRecord` path. Live on 24B156, adding
+`Options={FactoryActivation:1}` changes both commands from
+`Failed to retrieve activation info. ... Failed to establish session.` to a `Value`:
+`ActivationInfoComplete=true`, `ActivationInfoXML` 2969 B, `FairPlayCertChain` 2812 B,
+`FairPlaySignature` 128 B, with no tunnel, DRM handshake, or network. State stays
+`Unactivated`/`BrickState=true`.
+
+The signature is a real device attestation: RSA-1024 PKCS#1 v1.5 / SHA-1 over the exact
+XML, verified by the device FairPlay leaf, chain `iPhone -> Apple FairPlay CA -> Apple Root
+CA`. Submitting the blob as the activation record reaches the factory-certificate path and
+`Failed to verify account token signature.` on the first submission (fresh nonce); later
+submissions return `Invalid activation nonce.` The verifier does not use the supplied
+FairPlay leaf as the token key. The host Options matrix is dead for a structural reason:
+`handleActivationInfo:withCompletionBlock:` (`0x10032cdc4`) allocates a fresh options dict,
+sets `UseFactoryCertificates=kCFBooleanTrue` (`0x10032d018`), adds the session nonce, and
+calls `_handle_activate` (`0x1002fce30`), which merges only that dict
+(`addEntriesFromDictionary:` `0x10034f780`). Host `Options` never enters it.
+
 ### Bottom line
 
 Unchanged, and now with the local input surface enumerated: server page, server record,
-absent preference, no mode command, no trust effect. A durable skip still requires the
-owner's Find My removal or a memory-safety bug in one of the 13 reachable daemons'
-host-facing parsers (least covered: `afcd` path canonicalization; highest value:
-`mobileactivationd`). No new primitive, crash, or parser bug in this pass.
+absent preference, no mode command, no trust effect. The factory-activation path is a new
+reachability primitive (device-signed activation info without a session) but not a skip.
+A durable unlock still requires the owner's Find My removal or a memory-safety bug in one
+of the 13 reachable daemons' host-facing parsers (least covered: `afcd` path
+canonicalization; highest value: `mobileactivationd`). No crash or parser bug in this pass.

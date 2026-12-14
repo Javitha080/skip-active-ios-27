@@ -280,6 +280,60 @@ innermost error for all ten Options cases as
   protocols; an app-sandbox escape still requires an app runtime that this
   state does not have.
 
-No new primitive, crash, or parser bug was found in this pass. The layer
+## 13.10 `Options[FactoryActivation]` is a real host lever on the create-info path
+
+The dispatcher `init_lockdown_server_block_invoke` (`0x1002e55c0`) reads a
+top-level `Options` dictionary at `0x1002e5944`, but consumes only one key:
+`Options[FactoryActivation]` (`0x1002e598c`, `boolValue` at `0x1002e59e4`).
+The bool is used at `0x1002e5b18` in the `CreateActivationInfoRequest` /
+`CreateTunnel1ActivationInfoRequest` branches: true calls
+`createActivationInfoWithCompletionBlock:` (`0x1002e5b94`), false takes the
+`Value`-as-NSData / `MissingActivationRecord` path. It has no effect on
+`HandleActivationInfoRequest`.
+
+Live on 24B156 (`lab/tools/ma_factory_opt_probe.py`,
+`lab/snapshots/ma-factory-opt-20261214-164450.json`): both create-info
+commands return `Failed to retrieve activation info. ... Failed to establish
+session. / Invalid input.` with no Options, and a `Value` with
+`Options={FactoryActivation:1}`. State stays `Unactivated` /
+`BrickState=true`.
+
+The returned Value is a complete factory activation-info response (local
+evidence; it contains device identifiers): `ActivationInfoComplete=true`,
+`ActivationInfoXML` 2969 B, `FairPlayCertChain` 2812 B (three DER
+certificates), `FairPlaySignature` 128 B. No tunnel, DRM handshake, network,
+or pairing is involved.
+
+## 13.11 The blob is device-signed and still stops at the same gate
+
+The FairPlay signature verifies as RSA-1024 PKCS#1 v1.5 / SHA-1 over the
+exact XML bytes with the leaf certificate; the chain is the device FairPlay
+leaf -> Apple FairPlay CA -> Apple Root CA (2048). It is a real device
+attestation, not an Apple activation ticket.
+
+Submitting the blob as the record (`AccountToken` = `AccountTokenXML` = the
+XML bytes, `AccountTokenSignature` = `FairPlaySignature`,
+`FairPlayCertChain`, leaf PEM and DER variants;
+`lab/tools/ma_fairplay_record_probe.py`) reaches `Failed to activate
+device.` with the inner chain `Failed to validate activation record with
+factory certificates.` -> `Failed to verify activation record certificate.`
+-> `Failed to verify account token signature.` on the first (fresh-nonce)
+submission; later submissions get `Invalid activation nonce.` The nonce in
+the factory XML is accepted once, but the verifier does not use the supplied
+FairPlay leaf as the token key (the same signature verifies offline against
+that leaf, so the key is not the leaf). No state change.
+
+This also explains the dead host Options matrix. The dispatcher handler
+`-[MobileActivationDaemon handleActivationInfo:withCompletionBlock:]`
+(`0x10032cdc4`) allocates a fresh NSMutableDictionary at `0x10032d008`, sets
+`UseFactoryCertificates` to `kCFBooleanTrue` (bind at `0x1003fb198`) at
+`0x10032d018`, adds `ActivationRandomness` from the session nonce, and calls
+`_handle_activate(record, options, &err)` at `0x10032d0f4`. `_handle_activate`
+(entry `0x1002fce30`, not `0x1002fce48`) saves x2 and merges it with
+`addEntriesFromDictionary:` (`0x10034f780`). Host `Options` never enters that
+dictionary. The WithSession handler (`0x10032f218`) injects only
+`UseCommittedUIK` and sits behind the ARS/session check.
+
+The factory-info path is a new reachability primitive, not a skip. The layer
 scoreboard is unchanged: L1 open, L2 bypassable, L3 solved, L4 Apple-rooted,
-L5 solved, L6 blocked.
+L5 solved, L6 blocked. No crash or parser bug was found in this pass.

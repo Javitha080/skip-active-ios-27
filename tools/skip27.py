@@ -3,8 +3,8 @@
 
 The interesting state for Activation Lock research is not a normal boot.  It is
 the Hello / "iPhone Locked to Owner" state, where the device is `Unactivated`,
-SpringBoard is not running, and lockdownd exposes a small allow-list of
-services.  This tool measures that surface and nothing else:
+SpringBoard runs with the home path suppressed, and lockdownd exposes a small
+allow-list of services.  This tool measures that surface and nothing else:
 
   state      read ProductVersion / BuildVersion / ActivationState / BrickState
   services   try to start every candidate lockdown service, report OK/InvalidService
