@@ -357,3 +357,41 @@ There is no function-pointer dispatch table in `__DATA`. The only
 dispatcher slot is `0x1003d1560` (`__DATA_CONST`, chained rebase) ->
 `HandleActivationInfoRequest`, decoded in §13.6. Evidence:
 `lab/tools/gate35.py`, `lab/disasm/gate35.txt`.
+
+## 13.13 The dispatcher command set is exactly seven
+
+Every `cfstring` referenced by the dispatcher (`0x1002e55c0`..`0x1002e6540`)
+resolves to these command names and keys:
+
+```
+CreateActivationInfoRequest              CreateTunnel1ActivationInfoRequest
+HandleActivationInfoRequest              HandleActivationInfoWithSessionRequest
+CreateTunnel1SessionInfoRequest          GetActivationStateRequest
+DeactivateRequest
+Command  Options  FactoryActivation  Value  ActivationRecord
+ActivationResponseHeaders  ARS  HostProcessName
+```
+
+That is seven commands. The 28-name live sweep
+(`lab/snapshots/ma-command-20261214-153656.json`) recognized exactly the same
+seven; the other 21 returned `Received unknown command`. There is no hidden
+command in the dispatcher. `HostProcessName` is only stored with `_data_ark_set`
+(`0x1002e5710`) before the message loop; it is not a gate.
+
+## 13.14 The record root is an embedded 2014 Apple certificate
+
+`_iPhoneActivationPEM` (`0x100353f48`, length 1501 as a uint32 at
+`0x100354528`) is one PEM certificate, no private key. It is
+`CN=Apple iPhone Activation, OU=Apple iPhone, O=Apple Inc., C=US`, issued by
+`CN=Apple iPhone Certification Authority`, serial 2, valid 2007-04-16 to
+2014-04-16, RSA-1024 / SHA-1, not self-signed.
+
+`_copyRootCertificate` (`0x10031125c`) parses that PEM, and
+`_verify_activation_record_certificates` calls it at `0x1003243e4`,
+`0x1003245a0` and `0x100324604` (also `_verify_ucrt`, `_storeDCRT`,
+`_issueClientCertificateWithReferenceKey` and the Sydro migration). The
+activation-record certificate is therefore checked against this Apple anchor;
+the device FairPlay leaf chains to Apple Root CA instead, which is why the
+factory blob stops at `Failed to verify activation record certificate.` before
+the token-signature check. No private key for this anchor is in the binary.
+Evidence: `lab/tools/gate37.py`, `lab/disasm/gate37.txt`.

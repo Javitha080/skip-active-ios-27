@@ -621,6 +621,18 @@ its neighbours are `_handle_deactivate`, `_handle_recert` and `_handle_unbrick` 
 symbol order. The only dispatcher slot is `0x1003d1560` ->
 `HandleActivationInfoRequest`.
 
+The dispatcher references exactly seven commands (`CreateActivationInfoRequest`,
+`CreateTunnel1ActivationInfoRequest`, `HandleActivationInfoRequest`,
+`HandleActivationInfoWithSessionRequest`, `CreateTunnel1SessionInfoRequest`,
+`GetActivationStateRequest`, `DeactivateRequest`) and the live 28-name sweep
+recognized the same seven. The record verifier's root is the embedded
+`_iPhoneActivationPEM`: one expired 2014 certificate (`CN=Apple iPhone
+Activation`, RSA-1024, issuer `Apple iPhone Certification Authority`). It is
+loaded by `_copyRootCertificate` and used by
+`_verify_activation_record_certificates`; the device FairPlay chain does not
+anchor there, which is why the factory blob fails at the record-certificate
+check. The binary contains no private key for that anchor.
+
 ### Bottom line
 
 Unchanged, and now with the local input surface enumerated: server page, server record,
