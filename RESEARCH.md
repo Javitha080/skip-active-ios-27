@@ -614,6 +614,13 @@ sets `UseFactoryCertificates=kCFBooleanTrue` (`0x10032d018`), adds the session n
 calls `_handle_activate` (`0x1002fce30`), which merges only that dict
 (`addEntriesFromDictionary:` `0x10034f780`). Host `Options` never enters it.
 
+The "dispatch table" at `0x100437dd0` is not a table. That address and the qwords
+at `0x100420380`/`0x100420390`/`0x1004203b0` are inside `LC_SYMTAB`; entry
+`[10032]` at file offset `0x437dc8` is the `nlist_64` for `_handle_activate`, and
+its neighbours are `_handle_deactivate`, `_handle_recert` and `_handle_unbrick` in
+symbol order. The only dispatcher slot is `0x1003d1560` ->
+`HandleActivationInfoRequest`.
+
 ### Bottom line
 
 Unchanged, and now with the local input surface enumerated: server page, server record,

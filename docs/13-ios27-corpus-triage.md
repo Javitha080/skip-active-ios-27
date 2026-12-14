@@ -337,3 +337,23 @@ dictionary. The WithSession handler (`0x10032f218`) injects only
 The factory-info path is a new reachability primitive, not a skip. The layer
 scoreboard is unchanged: L1 open, L2 bypassable, L3 solved, L4 Apple-rooted,
 L5 solved, L6 blocked. No crash or parser bug was found in this pass.
+
+## 13.12 The "dispatch table at `0x100437dd0`" is LC_SYMTAB
+
+gate29/gate30 read qwords at `0x100420380`, `0x100420390`, `0x1004203b0`
+and `0x100437dd0` and treated them as a data table because each contains
+`0x1002fce30`. All four addresses are in `__LINKEDIT` and belong to no
+section. The qword is the `n_value` field of an `nlist_64` entry.
+
+The real entry is `[10032]` at file offset `0x437dc8`: `strx=0x4961`,
+`type=0xf`, `sect=1`, `value=0x1002fce30`, name `_handle_activate`. Its
+neighbours in symbol-table order are `_handle_deactivate` (`0x1002fc178`),
+`_handle_recert` (`0x1002fef74`) and `_handle_unbrick` (`0x1002fef1c`), not
+dispatcher peers. The `0x100420380/390/3b0` reads are the same `n_value`
+field in local/alias `nlist` entries (`type=0x24`/`0x4e`), and the adjacent
+`0x0000010f000049xx` qwords are the next entry's `strx/type/sect/desc`.
+
+There is no function-pointer dispatch table in `__DATA`. The only
+dispatcher slot is `0x1003d1560` (`__DATA_CONST`, chained rebase) ->
+`HandleActivationInfoRequest`, decoded in §13.6. Evidence:
+`lab/tools/gate35.py`, `lab/disasm/gate35.txt`.
