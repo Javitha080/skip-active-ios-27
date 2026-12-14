@@ -25,11 +25,12 @@ repository and commit behavior, not vendored.
 
 ## The short version
 
-An unactivated iPhone does not run a normal userspace. It runs **Setup
-Assistant** (`Setup.app`, `com.apple.purplebuddy`), `lockdownd`,
+An unactivated iPhone does not run a normal userspace. It runs
+**SpringBoard** with the home path suppressed, **Setup Assistant**
+(`Setup.app`, `com.apple.purplebuddy`) in the foreground, `lockdownd`,
 `mobileactivationd`, `PreboardService`, `afcd`, the diagnostics relay, and
-the capture services. SpringBoard's home screen is suppressed. There is no
-third-party app, no app container, and no install surface.
+the capture services. There is no third-party app, no app container, and no
+install surface.
 
 That single fact invalidates the entire class of app-sandbox escapes for this
 state:
@@ -43,10 +44,13 @@ state:
 | L5 | six-write activation chain | **solved** on paper |
 | L6 | Apple-signed activation ticket bound to the device | **blocked** |
 
-The Activation Lock screen is not an app you can replace. It is a cover sheet
-above `Setup.app`, and its dismissal predicate reads the activation record.
-The record needs an Apple-signed L6 ticket. The public corpus does not contain
-one, and none of the public PoCs can run early enough to matter.
+The Activation Lock screen is not an app you can replace. The Locked-to-Owner
+pane is SpringBoard's cover sheet, and the Find My challenge inside Setup is a
+page in the activation RemoteUI flow whose page name and credential check come
+from the activation server. Neither has a local dismiss flag that flips from a
+host-writable input. The record needs an Apple-signed L6 ticket. The public
+corpus does not contain one, and none of the public PoCs can run early enough
+to matter.
 
 Measured service surface on `24B156` (`tools/skip27.py services --all`):
 
@@ -90,6 +94,34 @@ The closest miss is **airlift**: it does not install an app, it abuses the
 Books sync path. But the hello session refuses both services it needs, and it
 requires a paired Mac that the phone trusts. It is the one artifact worth
 re-testing if a future build exposes `atc` before activation.
+
+## Update - 2026-12-14: Trust accepted, surface unchanged
+
+The device accepted a "Trust This Computer" pairing during this session. The
+host is now paired (`paired=True`), and nothing else changed:
+
+| Measurement | Result |
+|---|---|
+| Offered services | 13 / 25, same names as the unpaired session |
+| `installation_proxy`, `house_arrest`, `streaming_zip_conduit`, `atc` | `InvalidService` |
+| AFC root | `/var/mobile/Media`; `/var/mobile/Library/Preferences` not reachable |
+| Setup domain | `SetupDone=false`, `SetupState=WaitForActivation` |
+| Activation state | `Unactivated`, `BrickState=true` |
+| `DebugRestoreStateFile` in Setup domains | `MissingValue` in all three |
+
+Trust changes host authentication, not the activation-state allow-list. The
+other two negatives from this pass:
+
+- `diagnostics_relay` returned `UnknownRequest` for all twelve mode/app-launch
+  names (`GetMode`, `Enter`, `LaunchApplication:`, ...). It cannot start a
+  second app runtime.
+- `Setup.app`'s debug restore-state loader
+  (`+[BuddyRestoreState _debugRestoreStateFileURL]` / `_loadDebugRestoreStateFileIfNeededIntoPreferences:`)
+  needs the `DebugRestoreStateFile` preference, which is absent and
+  `SetProhibited` from the host. There is no default path.
+
+Details and exact addresses: [`docs/13-ios27-corpus-triage.md`](docs/13-ios27-corpus-triage.md)
+§13.6-13.8 and [`RESEARCH.md`](RESEARCH.md) (2026-12-14 addendum).
 
 ## The tool
 

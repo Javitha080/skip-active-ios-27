@@ -1092,3 +1092,107 @@ claim, not absence of code, and the scan does not prove the bug is still live.
 
 No new primitive, crash, or parser bug. Layer scoreboard unchanged: L1 open, L2
 bypassable, L3 solved, L4 Apple-rooted, L5 solved, L6 blocked.
+
+## Appendix J — Setup.app's local inputs and the Trust result (2026-12-14)
+
+### J.1 The Find My pane is an activation-server page
+
+The page the operator sees above Setup is produced by the activation RemoteUI
+flow. In `Setup.app` (24B156, image base `0x100000000`) the page dispatch is:
+
+```
+0x100083ba0  -[ActivationController remoteUIController:willPresentObjectModel:modally:]
+0x100083c84      CFSTR("FMIPLockChallenge")   -> present local challenge controller
+0x100082924  -[ActivationController _activateWithPasscode:fromObjectModel:]
+0x10008384c      CFSTR("FMIPLockPasscode")    -> passcode variant
+```
+
+Both names are read from the object model, i.e. the response to the activation
+request. The dismissal predicate and the credential check are server-side; the
+masked owner and the page name come from that response. The exception is the
+device passcode variant, which this unit does not have (App. G: no passcode
+set), and even that only proves local ownership, not the Find My record.
+
+### J.2 Demo flags are record fields, not a local switch
+
+```
+0x10004dbdc  -[BuddyActivationRecord initWithActivationRecordDictionary:]
+                 self->_flags = [dict[@"DeviceConfigurationFlags"] integerValue]
+0x10004dd78  -impliesDemod       (flags & 6) != 0
+0x10004de38  -impliesEarlyExit   false when (flags & 4) && (flags & 1), else impliesDemod
+```
+
+`DeviceConfigurationFlags` is part of the signed activation record. A
+self-authored dictionary is not accepted by `mobileactivationd` (L6), and the
+host has no way to replace the record the server returns.
+
+### J.3 The debug restore-state file cannot be armed pre-activation
+
+```
+0x100030900  +[BuddyRestoreState _debugRestoreStateFileURL]
+                 buddyPreferencesInternal -> objectForKey:@"DebugRestoreStateFile"
+                 -> [NSURL fileURLWithPath:]
+0x100030bdc  +[BuddyRestoreState _loadDebugRestoreStateFileIfNeededIntoPreferences:]
+                 gates: shared buddyPreferences, _BYSetupAssistantHasCompletedInitialRun()==NO,
+                        showiCloudRestoreOnLaunch absent, URL non-nil, file exists
+                 then  dictionaryWithContentsOfURL: -> _loadModernState:
+                       -> currentConfiguration.buildVersion -> setProductBuild:
+                       -> persistUsingPreferences:
+```
+
+Live reads of the trusted session
+(`lab/snapshots/trust-20261214-153038.json`):
+
+```
+com.apple.purplebuddy:
+  SetupDone = False
+  SetupState = WaitForActivation
+  Language = en, Locale = en_US, GuessedCountry = [SG], setupMigratorVersion = 13
+  DebugRestoreStateFile -> MissingValue
+  showiCloudRestoreOnLaunch -> MissingValue
+com.apple.purplebuddy.internal / .notbackedup:
+  every tested key -> MissingValue
+```
+
+`SetValue` into these domains is `SetProhibited` (App. F). Without the
+preference the loader returns before it opens any file, so the debug path is
+inert on this unit. `mobilebackup2`/`house_arrest` would be the only host
+routes to a pending restore state; both are `InvalidService` in the hello
+allow-list.
+
+### J.4 Trust pairing changes authentication, not the allow-list
+
+After the operator accepted the Trust prompt on 2026-12-14:
+
+| Measurement | Value |
+|---|---|
+| `LockdownClient.paired` | `True` |
+| Offered services | 13 / 25, identical to the untrusted list |
+| `installation_proxy`, `house_arrest`, `streaming_zip_conduit`, `atc` | `InvalidService` |
+| AFC root | `/var/mobile/Media` |
+| AFC `/var`, `/var/mobile/Library/Preferences` | `status 8` (not found / outside root) |
+| `ActivationState` | `Unactivated`, `BrickState=true` |
+
+The allow-list is keyed to activation state, not pairing. The trusted session
+does not expose the Setup preferences as writable and does not add an app
+runtime.
+
+### J.5 `diagnostics_relay` has no mode entry
+
+Twelve names (`GetUserInterfaceStatus`, `GetMode`, `DiagnosticsMode`,
+`EnterDiagnosticsMode`, `ExitDiagnosticsMode`, `Enter`, `Exit`, `Run`,
+`ProcessList`, `GetProcessList`, `LaunchApplication:`, `OpenApplication:`)
+all returned `UnknownRequest`; `MobileGestalt` returned `Success` before and
+after (`lab/snapshots/diag-mode-20261214-110559.json`). No `InDiagnosticsMode`
+key and no new process. This was the last service-side candidate for starting
+a second app runtime pre-activation.
+
+### J.6 What is left
+
+The local input surface is now fully enumerated and closed: server page,
+server record, absent preference, no mode command, no trust effect. A durable
+skip still requires either the owner's Find My removal or a memory-safety bug
+in one of the 13 reachable daemons' host-facing parsers. The least covered of
+those is `afcd` path canonicalization; `mobileactivationd` remains the highest
+value target because it runs pre-activation and consumes host plists. No new
+primitive, crash, or parser bug in this pass.

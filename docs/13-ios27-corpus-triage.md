@@ -11,10 +11,10 @@ the only attack surface left.
 
 ## 13.1 What actually runs while Unactivated
 
-The pre-activation UI is **Setup Assistant** (`Setup.app`, scene
-`com.apple.purplebuddy-default`), not SpringBoard. The capture in
-`docs/12` App. G shows Setup running as pid 6216 with the home path
-suppressed:
+The foreground UI is **Setup Assistant** (`Setup.app`, scene
+`com.apple.purplebuddy-default`). SpringBoard is also running: it owns the
+cover-sheet stack and the scene manager, but the home path is suppressed. The
+capture in `docs/12` App. G shows Setup running as pid 6216:
 
 ```
 Updated sceneID:com.apple.purplebuddy-default: foreground = YES, underLock = NO
@@ -30,7 +30,8 @@ Processes observed in the same state:
 
 | Process | Role | Evidence |
 |---|---|---|
-| `Setup` (purplebuddy) | the only foreground app | scene log, pid 6216 |
+| `Setup` (purplebuddy) | foreground app | scene log, pid 6216 |
+| `SpringBoard` | scene manager and CoverSheet owner | `Resolved Stack (update(CoverSheet))`, `HomeScreen: BG` |
 | `PreboardService` | `preboardservice_v2`; one process per request | syslog pid 1071, 1073, ... |
 | `lockdownd` | USB hello allow-list | pid 91 |
 | `mobileactivationd` | activation record / session | pid 148 |
@@ -39,10 +40,10 @@ Processes observed in the same state:
 | `pcapd`, `syslog_relay`, `os_trace_relay` | capture | services OK |
 | crash reporters | crash log copy | services OK |
 
-There is no SpringBoard home screen, no `installd` client surface, and no
-third-party app container in this state. `Setup.app` is Apple-signed, lives on
-the sealed system volume, and is launched by launchd; it is not replaceable
-from the host.
+There is no reachable SpringBoard home screen, no `installd` client surface,
+and no third-party app container in this state. `Setup.app` is Apple-signed,
+lives on the sealed system volume, and is launched by launchd; it is not
+replaceable from the host.
 
 ## 13.2 Live service surface, re-measured
 
@@ -128,7 +129,7 @@ re-testing if a future build exposes `atc` before activation.
 CVE-2026-112705 were fixed in 27.2; the device runs 27.2.1. The fd-leak PoC
 also needs an app to connect to the XPC service, which does not exist here.
 
-## 13.5 The only real target: Setup.app and the 13 daemons
+## 13.5 The only real target: Setup.app, SpringBoard, and the 13 daemons
 
 If the goal is to leave the Activation Lock UI, the layer to attack is not an
 app sandbox. It is one of:
@@ -137,30 +138,135 @@ app sandbox. It is one of:
    that decides `Unactivated`. Extensively probed; record/session forgery,
    options, and `SetValue` paths are closed. A parser bug here is the highest
    value because the daemon runs pre-activation and consumes host data.
-2. **`Setup.app`** - the only app. Its inputs are the activation record
-   (display only), `purplebuddy` preferences, localization assets, and the
-   diagnostics/retail mode entry. A bug that changes its dismissal predicate
-   for the FMIP pane would skip the UI, but not the Apple-signed ticket.
+2. **`SpringBoard` / `Setup.app`** - the running UI stack. The FMIP pane is a
+   CoverSheet owned by SpringBoard, displayed above the suppressed
+   `purplebuddy` scene. Inputs are the activation record (display only),
+   `purplebuddy`/SpringBoard preferences, localization assets, and the
+   diagnostics/retail mode entry. A bug that changes the pane's dismissal
+   predicate would skip the UI, but not the Apple-signed ticket.
 3. **`PreboardService`** - one recognized command, `CreateStashbag`, which
    always returns `{Skip: True, Version: 2}` and creates no stashbag. The
    command is a state query, not a write.
-4. **`diagnostics_relay`** - read-only in every tested request. The open
-   question is whether a mode-entry request starts `Diagnostics.app`, which
-   would be a second app runtime. That is the next non-destructive experiment.
+4. **`diagnostics_relay`** - read-only in every tested request. All twelve
+   mode/app-launch names were sent on 2026-12-14 and every one returned
+   `UnknownRequest`; there is no second app runtime to reach from here
+   (§13.7).
 
-## 13.6 Next experiments
+## 13.6 Setup.app's local inputs, 24B156 (static + live)
 
-- Probe `diagnostics_relay` mode entry (`Enter` / `Exit`) with a reboot
-  recovery plan; watch syslog for a new app process and for
-  `InDiagnosticsMode = true`.
-- Static: dump `Setup.app` classes around `FMIPLockChallenge` and the
-  activation-record display path; identify any predicate that can be changed
-  by a preference or a host-supplied value.
-- Static: enumerate launchd plists whose services are in the hello allow-list
-  and whose `ProgramArguments` spawn a helper; check for on-demand paths that
-  are not in the 13-name list.
-- If diagnostics mode starts an app, re-run this gate against that app's
-  entitlements and services before touching any sandbox-escape PoC.
+The only foreground app is `Setup.app`. Its pre-activation inputs were mapped
+in the 24B156 binary (`analysis/rootfs_extract/Applications/Setup.app/Setup`,
+base `0x100000000`) and then read live through the trusted lockdown session.
+
+**The Find My pane is an activation-server page, not a local gate.**
+`-[ActivationController remoteUIController:willPresentObjectModel:modally:]`
+(`0x100083ba0`) compares the object-model page name against
+`CFSTR("FMIPLockChallenge")` (`0x100083c84`) and hands the page to the local
+`FMIPLockChallenge` controller. `-[ActivationController
+_activateWithPasscode:fromObjectModel:]` (`0x100082924`) does the same for
+`CFSTR("FMIPLockPasscode")` (`0x10008384c`). Both names arrive in the
+activation RemoteUI object model; the credential check behind them is Apple's.
+Dismissing the pane is not a local boolean.
+
+**The demo/early-exit flags come from the signed record, not a switch.**
+`-[BuddyActivationRecord initWithActivationRecordDictionary:]` (`0x10004dbdc`)
+reads `DeviceConfigurationFlags` from the record dictionary and stores it at
+`self+8`. `-impliesDemod` (`0x10004dd78`) is `(flags & 6) != 0`;
+`-impliesEarlyExit` (`0x10004de38`) is false when bits 4 and 1 are both set,
+otherwise it returns `impliesDemod`. The dictionary is the server's activation
+record; the host cannot author its flags without the record signature.
+
+**The debug restore-state file needs a preference that is absent.**
+`+[BuddyRestoreState _debugRestoreStateFileURL]` (`0x100030900`) asks
+`buddyPreferencesInternal` for `CFSTR("DebugRestoreStateFile")` and builds an
+`NSURL` with `fileURLWithPath:`. `+[BuddyRestoreState
+_loadDebugRestoreStateFileIfNeededIntoPreferences:]` (`0x100030bdc`) runs only
+when all of these hold: the preferences object is the shared
+`buddyPreferences`; `_BYSetupAssistantHasCompletedInitialRun()` is false;
+`showiCloudRestoreOnLaunch` is absent; the URL is non-nil; the file exists.
+It then loads the dictionary, calls `_loadModernState:`, sets `productBuild`
+from `currentConfiguration`, and persists the state. There is no default path:
+without the preference the method returns before touching the filesystem.
+
+Live read of the trusted session
+(`lab/snapshots/trust-20261214-153038.json`):
+
+```
+com.apple.purplebuddy:
+  SetupDone = False
+  SetupState = WaitForActivation
+  Language = en          Locale = en_US
+  GuessedCountry = [SG]  setupMigratorVersion = 13
+  DebugRestoreStateFile      -> MissingValue
+  showiCloudRestoreOnLaunch  -> MissingValue
+com.apple.purplebuddy.internal     -> every tested key MissingValue
+com.apple.purplebuddy.notbackedup  -> every tested key MissingValue
+```
+
+The stage is `WaitForActivation`; the debug file key does not exist, and the
+domain is `SetProhibited` from the host (App. F), so this input cannot be
+armed pre-activation. The same wall applies to `BuddyPendingRestoreState`:
+the host path into it is `mobilebackup2`/`house_arrest`, both refused.
+
+## 13.7 `diagnostics_relay` refuses every mode or app-launch request
+
+Twelve names were sent on 2026-12-14 on the live hello session, with the
+read-only `MobileGestalt` request before and after
+(`lab/tools/diag_mode_probe.py`,
+`lab/snapshots/diag-mode-20261214-110559.json`):
+
+```
+GetUserInterfaceStatus        UnknownRequest
+GetMode                       UnknownRequest
+DiagnosticsMode               UnknownRequest
+EnterDiagnosticsMode          UnknownRequest
+ExitDiagnosticsMode           UnknownRequest
+Enter                         UnknownRequest
+Exit                          UnknownRequest
+Run                           UnknownRequest
+ProcessList                   UnknownRequest
+GetProcessList                UnknownRequest
+LaunchApplication:<bundle>    UnknownRequest
+OpenApplication:<bundle>      UnknownRequest
+```
+
+`MobileGestalt` returned `Success` before and after, and no
+`InDiagnosticsMode` key was produced. No mode entry among the twelve plausible
+names is accepted from the host; the relay does not start `Diagnostics.app` or
+a second app runtime in this state. This closes the last service-side
+candidate for obtaining an app sandbox before activation.
+
+## 13.8 Trust pairing does not widen the hello surface
+
+The operator accepted the on-device "Trust This Computer" prompt on
+2026-12-14. The host is now paired (`LockdownClient.paired == True`), and the
+surface was re-measured (`lab/snapshots/trust-20261214-153038.json`):
+
+| Measurement | Before trust | After trust |
+|---|---|---|
+| Offered lockdown services | 13 / 25 | 13 / 25 (identical names) |
+| `installation_proxy`, `house_arrest`, `streaming_zip_conduit`, `atc` | `InvalidService` | `InvalidService` |
+| AFC root | `/var/mobile/Media` | `/var/mobile/Media` |
+| AFC `/var`, `/var/mobile/Library/Preferences` | not resolvable | not resolvable (`status 8`) |
+| Activation state | `Unactivated`, `BrickState=true` | `Unactivated`, `BrickState=true` |
+
+Trust changes host authentication, not the activation-state allow-list. The
+hello service list is keyed to `ActivationState`, and the Setup domain remains
+`SetProhibited`; pairing alone yields no new write channel.
+
+## 13.9 Next experiments
+
+- The local input surface is now closed: FMIP page (server), demo flags
+  (server record), debug restore file (absent preference), diagnostics mode
+  (no such command), trust (allow-list unchanged). Do not re-run these.
+- Remaining target is a memory-safety bug in one of the 13 reachable daemons'
+  host-facing parsers. `mobileactivationd` has been the most probed. The least
+  covered host input is `afcd` path canonicalization on 24B156 (read/stat
+  opcodes only under this lab's rules); `lockdownd`'s command set is already
+  mapped and its writes are refused.
+- Any new primitive must be demonstrated from one of the 13 service
+  protocols; an app-sandbox escape still requires an app runtime that this
+  state does not have.
 
 No new primitive, crash, or parser bug was found in this pass. The layer
 scoreboard is unchanged: L1 open, L2 bypassable, L3 solved, L4 Apple-rooted,
