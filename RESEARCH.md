@@ -585,7 +585,10 @@ The operator accepted "Trust This Computer" on 2026-12-14. The host is now paire
 `installation_proxy`/`house_arrest`/`streaming_zip_conduit`/`atc` still `InvalidService`,
 AFC still rooted at `/var/mobile/Media` with `/var/mobile/Library/Preferences`
 unreachable, `ActivationState=Unactivated`, `BrickState=true`. Trust changes host
-authentication, not the activation-state allow-list.
+authentication, not the activation-state allow-list. The post-trust daemon probes match the
+pre-trust runs: same 7 recognized `mobileactivationd` commands (only `NSError` pointer
+values differ) and the same ten-case Options matrix result (nine signature failures, one
+missing-token-XML).
 
 ### Bottom line
 

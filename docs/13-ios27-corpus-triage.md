@@ -254,6 +254,18 @@ Trust changes host authentication, not the activation-state allow-list. The
 hello service list is keyed to `ActivationState`, and the Setup domain remains
 `SetProhibited`; pairing alone yields no new write channel.
 
+The daemon-level probes are unchanged as well. `ma_command_probe.py` on
+2026-12-14 returned the same 7 recognized commands and the same replies as the
+2026-12-07 snapshot (`lab/snapshots/ma-command-20261214-153656.json`); the only
+textual differences in `CreateTunnel1ActivationInfoRequest` and
+`CreateActivationInfoRequest` are the `NSUnderlyingError` object pointers
+(`0x7db12045a0` -> `0x7db30151a0`). `ma_options_probe.py` returned the same
+innermost error for all ten Options cases as
+`ma-options-20261208-020957.json`, including
+`Activation record is missing the account token XML.` for the token-dict case
+(`lab/snapshots/ma-options-20261214-153824.json`). Trust does not move the
+`mobileactivationd` verifier.
+
 ## 13.9 Next experiments
 
 - The local input surface is now closed: FMIP page (server), demo flags

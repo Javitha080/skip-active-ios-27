@@ -1175,7 +1175,14 @@ After the operator accepted the Trust prompt on 2026-12-14:
 
 The allow-list is keyed to activation state, not pairing. The trusted session
 does not expose the Setup preferences as writable and does not add an app
-runtime.
+runtime. The daemon probes agree: the command sweep
+(`lab/snapshots/ma-command-20261214-153656.json`) has the same 7 recognized
+commands and identical replies to the pre-trust run, with only `NSError`
+pointer addresses differing; the ten-case Options matrix
+(`lab/snapshots/ma-options-20261214-153824.json`) matches
+`ma-options-20261208-020957.json` case for case (nine
+`Failed to verify account token signature.`, one
+`Activation record is missing the account token XML.`).
 
 ### J.5 `diagnostics_relay` has no mode entry
 
